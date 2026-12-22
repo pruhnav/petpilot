@@ -1,14 +1,9 @@
-import { Router } from "express";
-import { nanoid } from "nanoid";
+import { createRouter } from "../lib/router.js";
 import Dog from "../models/Dog.js";
-import Shelter from "../models/Shelter.js";
 import DogEvent from "../models/DogEvent.js";
-import Case from "../models/Case.js";
-import { gatherContext } from "../services/truthAgent.js";
-import { triage } from "../services/triageAgent.js";
-import * as arcadeService from "../services/arcadeService.js";
+import { openCaseForEvent, refreshDogStatus } from "../services/caseService.js";
 
-const router = Router();
+const router = createRouter();
 
 router.get("/", async (req, res) => {
   const events = await DogEvent.find({ "verification.status": "PENDING" }).sort({ timestamp: -1 }).lean();
@@ -17,91 +12,60 @@ router.get("/", async (req, res) => {
   res.json(events.map((e) => ({ ...e, dog: dogById[e.dogId] || null })));
 });
 
+// Applies a review decision only while the event is still pending.
+function review(req, status, extra = {}) {
+  return DogEvent.findOneAndUpdate(
+    { _id: req.params.eventId, "verification.status": "PENDING" },
+    {
+      ...extra,
+      "verification.status": status,
+      "verification.reviewedBy": req.body.reviewedBy || "volunteer",
+      "verification.reviewedAt": new Date()
+    },
+    { new: true }
+  );
+}
+
+// Safe to repeat: a second confirm returns the case the first one opened.
 router.post("/:eventId/confirm", async (req, res) => {
-  const event = await DogEvent.findById(req.params.eventId);
+  const event = (await review(req, "CONFIRMED")) || (await DogEvent.findById(req.params.eventId));
   if (!event) return res.status(404).json({ error: "Event not found" });
+  if (event.verification.status === "DISMISSED") return res.status(409).json({ error: "This observation was already dismissed" });
 
-  event.verification.status = "CONFIRMED";
-  event.verification.reviewedBy = req.body.reviewedBy || "volunteer";
-  event.verification.reviewedAt = new Date();
-  await event.save();
-
-  const dog = await Dog.findById(event.dogId);
-  const shelter = dog ? await Shelter.findById(dog.shelter.shelterId) : null;
-  const context = await gatherContext(event.dogId, event);
-  const { route, priority, summary } = triage(event, context);
-
-  event.routing = { route, priority };
-  await event.save();
-
-  const caseDoc = await Case.create({
-    _id: `case_${nanoid(10)}`,
-    dogId: event.dogId,
-    eventIds: [event._id],
-    status: "TRIAGED",
-    route,
-    priority,
-    context: { summary }
-  });
-
-  const slackResult = route !== "ROUTINE_ONLY" ? await arcadeService.notifyTeam(caseDoc, dog, shelter) : null;
-  const calendarResult =
-    route === "SHELTER_MEDICINE"
-      ? await arcadeService.scheduleRecheck(caseDoc, dog, new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString())
-      : null;
-
-  if (slackResult) {
-    caseDoc.actions.push({ type: "SLACK_MESSAGE", status: slackResult.status, externalId: slackResult.externalId || null });
-  }
-  if (calendarResult) {
-    caseDoc.actions.push({ type: "CALENDAR_EVENT", status: calendarResult.status, externalId: calendarResult.externalId || null });
-  }
-  if (caseDoc.actions.length) caseDoc.status = "ACTION_SENT";
-  await caseDoc.save();
-
-  if (dog) {
-    dog.dogosStatus = "BEING_CHECKED";
-    dog.nextStep = route;
-    await dog.save();
-  }
-
-  res.json({ event, case: caseDoc });
+  const caseDoc = await openCaseForEvent(event);
+  res.json({ event: await DogEvent.findById(event._id), case: caseDoc });
 });
 
 router.post("/:eventId/dismiss", async (req, res) => {
-  const event = await DogEvent.findById(req.params.eventId);
-  if (!event) return res.status(404).json({ error: "Event not found" });
-
-  event.verification.status = "DISMISSED";
-  event.verification.reviewedBy = req.body.reviewedBy || "volunteer";
-  event.verification.reviewedAt = new Date();
-  await event.save();
-
-  const stillPending = await DogEvent.exists({ dogId: event.dogId, "verification.status": "PENDING" });
-  const openCase = await Case.exists({ dogId: event.dogId, status: { $nin: ["RESOLVED", "DISMISSED"] } });
-  if (!stillPending && !openCase) await Dog.findByIdAndUpdate(event.dogId, { dogosStatus: "NORMAL" });
-
+  const event = await review(req, "DISMISSED");
+  if (!event) {
+    const current = await DogEvent.findById(req.params.eventId);
+    if (!current) return res.status(404).json({ error: "Event not found" });
+    if (current.verification.status === "DISMISSED") return res.json(current);
+    return res.status(409).json({ error: "This observation was already confirmed" });
+  }
+  await refreshDogStatus(event.dogId);
   res.json(event);
 });
 
-// Correction is stored either way; pass confirm:true to also run it through the
-// same pipeline as /confirm (POST /:eventId/confirm) once the correction is saved.
+// Stores the correction and keeps what the AI first reported in `original`.
+// confirm:true also confirms the corrected event and opens its case.
 router.post("/:eventId/edit", async (req, res) => {
-  const event = await DogEvent.findById(req.params.eventId);
-  if (!event) return res.status(404).json({ error: "Event not found" });
+  const current = await DogEvent.findById(req.params.eventId).lean();
+  if (!current) return res.status(404).json({ error: "Event not found" });
 
-  const { correction, confirm, reviewedBy } = req.body;
-  event.verification.correction = correction || null;
-  event.verification.reviewedBy = reviewedBy || "volunteer";
-  event.verification.reviewedAt = new Date();
-  event.verification.status = confirm ? "CORRECTED" : "PENDING";
+  const { correction, confirm } = req.body;
+  const changes = { "verification.correction": correction || null };
   if (confirm && correction) {
-    if (correction.type) event.type = correction.type;
-    if (correction.description) event.description = correction.description;
+    changes.original = { type: current.type, description: current.description };
+    if (correction.type) changes.type = correction.type;
+    if (correction.description) changes.description = correction.description;
   }
-  await event.save();
+  const event = await review(req, confirm ? "CORRECTED" : "PENDING", changes);
+  if (!event) return res.status(409).json({ error: "This observation was already reviewed" });
 
-  res.json(event);
+  if (confirm) await openCaseForEvent(event);
+  res.json(await DogEvent.findById(event._id));
 });
 
 export default router;

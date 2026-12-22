@@ -35,15 +35,29 @@ const CaseSchema = new Schema(
       type: [
         {
           type: { type: String },
-          status: { type: String, default: "PENDING" },
+          // STUB_SENT = Arcade isn't configured, so it was only logged. FAILED = tried and not delivered.
+          status: { type: String, enum: ["PENDING", "SENT", "STUB_SENT", "FAILED"], default: "PENDING" },
+          team: { type: String, default: null },
+          channel: { type: String, default: null },
+          text: { type: String, default: "" },
+          escalation: { type: Boolean, default: false },
+          scheduledFor: { type: Date, default: null },
+          attempts: { type: Number, default: 0 },
+          lastAttemptAt: { type: Date, default: null },
+          error: { type: String, default: null },
           externalId: { type: String, default: null },
           createdAt: { type: Date, default: Date.now }
         }
       ],
       default: []
     },
+    ackDueAt: { type: Date, default: null, index: true },
+    escalationCount: { type: Number, default: 0 },
     acknowledgedBy: { type: String, default: null },
-    resolvedAt: { type: Date, default: null }
+    acknowledgedAt: { type: Date, default: null },
+    resolvedBy: { type: String, default: null },
+    resolvedAt: { type: Date, default: null },
+    resolutionNote: { type: String, default: null }
   },
   { timestamps: true }
 );

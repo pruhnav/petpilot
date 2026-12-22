@@ -1,10 +1,10 @@
-import { Router } from "express";
+import { createRouter } from "../lib/router.js";
 import { nanoid } from "nanoid";
 import CareEvent from "../models/CareEvent.js";
 import Dog from "../models/Dog.js";
 import { createCareEvent } from "../services/arcadeService.js";
 
-const router = Router();
+const router = createRouter();
 
 router.get("/", async (req, res) => {
   const filter = {};
@@ -34,7 +34,7 @@ router.post("/", async (req, res) => {
   careEvent.externalId = calendarResult.externalId || null;
   await careEvent.save();
 
-  res.status(201).json(careEvent);
+  res.status(201).json({ ...careEvent.toObject(), calendarStatus: calendarResult.status });
 });
 
 export default router;

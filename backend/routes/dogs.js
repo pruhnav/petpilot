@@ -1,10 +1,10 @@
-import { Router } from "express";
+import { createRouter } from "../lib/router.js";
 import Dog from "../models/Dog.js";
 import MedicalRecord from "../models/MedicalRecord.js";
 import DogEvent from "../models/DogEvent.js";
 import { dailyReport } from "../services/reportService.js";
 
-const router = Router();
+const router = createRouter();
 
 router.get("/", async (req, res) => {
   res.json(await Dog.find().lean());

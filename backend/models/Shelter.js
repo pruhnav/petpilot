@@ -19,7 +19,9 @@ const ShelterSchema = new Schema(
     routing: {
       medical: String,
       behavior: String,
-      operations: String
+      operations: String,
+      managers: String,
+      enrichment: String
     }
   },
   { timestamps: true }

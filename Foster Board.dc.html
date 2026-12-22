@@ -58,6 +58,12 @@
   /* ---------- Shell ---------- */
   .pp-app { min-height: 100vh; padding: 14px 24px 64px; box-sizing: border-box; }
   .pp-top { position: sticky; top: 14px; z-index: 30; display: flex; align-items: center; gap: 18px; padding: 8px 10px 8px 12px; }
+  /* Liquid glass behind the header: bends the page as it scrolls under (Chrome/Edge), frosts it
+     elsewhere. Until it loads, or if it can't, the header keeps its normal .g2 look. */
+  .pp-lens { position: absolute; inset: 0; z-index: -1; pointer-events: none; visibility: hidden; }
+  .pp-lens [data-liquid-glass] { visibility: visible; position: absolute; inset: 0; border-radius: var(--r-xl); background: rgba(255, 255, 255, .58); }
+  .pp-top:has([data-liquid-glass]) { background: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+  @media (prefers-reduced-transparency: reduce) { .pp-lens [data-liquid-glass] { background: #fff; } }
   .pp-brand { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
   .pp-logo { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; flex-shrink: 0;
     background: var(--pp-accent); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14), 0 1px 2px rgba(17, 24, 39, .12); }
@@ -267,6 +273,7 @@
 <div class="pp-app">
 
   <header class="pp-top g2">
+    <div class="pp-lens" aria-hidden="true"><x-import component="GlassMaterial" from="./vendor/liquid-glass/glass-material.js" optics="{{ headerOptics }}"></x-import></div>
     <div class="pp-brand">
       <div class="pp-logo" aria-hidden="true">
         <svg viewBox="0 0 24 24">
@@ -285,6 +292,7 @@
     <nav class="pp-seg">
       <button class="pp-tab" type="button" data-on="{{ tabFoster }}" onClick="{{ goFoster }}">Foster roster</button>
       <button class="pp-tab" type="button" data-on="{{ tabTruth }}" onClick="{{ goTruth }}">Truth Queue</button>
+      <button class="pp-tab" type="button" data-on="{{ tabCases }}" onClick="{{ goCases }}">{{ casesTabLabel }}</button>
       <button class="pp-tab" type="button" data-on="{{ tabMedical }}" onClick="{{ goMedical }}">Medical</button>
       <button class="pp-tab" type="button" data-on="{{ tabReports }}" onClick="{{ goReports }}">Intake &amp; outcomes</button>
     </nav>
@@ -624,6 +632,64 @@
     </sc-if>
   </sc-if>
 
+  <sc-if value="{{ tabCasesOn }}" hint-placeholder-val="{{ false }}">
+    <div class="pp-head">
+      <div>
+        <div class="pp-eyebrow">Active cases</div>
+        <h1 class="pp-h1">Waiting on a person</h1>
+        <p class="pp-sub">{{ casesSummary }}</p>
+      </div>
+      <div style="margin-left: auto; min-width: 200px;">
+        <label class="pp-label" for="pp-your-name">Your name</label>
+        <input id="pp-your-name" class="pp-input" placeholder="Who is acting on these?" value="{{ userName }}" onInput="{{ onUserName }}">
+      </div>
+    </div>
+    <sc-if value="{{ casesNote }}" hint-placeholder-val="{{ false }}">
+      <div class="pp-banner g1" role="status">{{ casesNote }}</div>
+    </sc-if>
+    <sc-if value="{{ casesError }}" hint-placeholder-val="{{ false }}">
+      <div class="pp-banner" data-tone="error" role="alert">{{ casesError }}</div>
+    </sc-if>
+    <sc-if value="{{ casesEmpty }}" hint-placeholder-val="{{ false }}">
+      <div class="pp-empty g1">No open cases.</div>
+    </sc-if>
+    <div class="pp-cards">
+      <sc-for list="{{ caseCards }}" as="c" hint-placeholder-count="2">
+        <article class="pp-tcard g1">
+          <div class="pp-card-head">
+            <span class="pp-badge" data-tone="{{ c.tone }}">{{ c.statusLabel }}</span>
+            <span class="pp-card-title">{{ c.dogName }}</span>
+            <span class="pp-card-meta" style="margin-left: auto;">{{ c.opened }}</span>
+          </div>
+          <div style="padding: 13px 16px;">
+            <div class="pp-minor" style="margin-bottom: 5px;">{{ c.routeLabel }} · {{ c.priorityLabel }} · {{ c.reporter }}</div>
+            <div style="line-height: 1.55; color: var(--pp-ink);">{{ c.description }}</div>
+            <div class="pp-minor" style="margin-top: 6px;">{{ c.summary }}</div>
+            <sc-if value="{{ c.alertProblem }}" hint-placeholder-val="{{ false }}">
+              <div class="pp-banner" data-tone="error" style="margin: 12px 0 0;">{{ c.alertProblem }}</div>
+            </sc-if>
+            <div style="margin-top: 12px; display: grid; gap: 4px;">
+              <sc-for list="{{ c.timeline }}" as="t" hint-placeholder-count="3">
+                <div class="pp-minor">{{ t.at }} · {{ t.text }}</div>
+              </sc-for>
+            </div>
+          </div>
+          <div class="pp-card-foot" style="margin-top: auto;">
+            <sc-if value="{{ c.canRetry }}" hint-placeholder-val="{{ false }}">
+              <button class="pp-btn pp-btn-glass pp-btn-sm" type="button" data-id="{{ c._id }}" onClick="{{ retryAlerts }}">Retry alert</button>
+            </sc-if>
+            <sc-if value="{{ c.canAck }}" hint-placeholder-val="{{ false }}">
+              <button class="pp-btn pp-btn-primary pp-btn-sm" style="margin-left: auto;" type="button" data-id="{{ c._id }}" onClick="{{ ackCase }}">I'm on it</button>
+            </sc-if>
+            <sc-if value="{{ c.canResolve }}" hint-placeholder-val="{{ false }}">
+              <button class="pp-btn pp-btn-primary pp-btn-sm" style="margin-left: auto;" type="button" data-id="{{ c._id }}" onClick="{{ resolveCase }}">Mark resolved</button>
+            </sc-if>
+          </div>
+        </article>
+      </sc-for>
+    </div>
+  </sc-if>
+
   </main>
 
   <sc-if value="{{ panelOpen }}" hint-placeholder-val="{{ false }}">
@@ -668,6 +734,8 @@
 
           <sc-if value="{{ showCompose }}">
             <div class="pp-compose">
+              <label class="pp-label" for="pp-reporter">Your name</label>
+              <input id="pp-reporter" class="pp-input" style="margin-bottom: 10px;" value="{{ userName }}" onInput="{{ onUserName }}">
               <label class="pp-label">New remark</label>
               <textarea class="pp-input" placeholder="Describe what you saw — e.g. peed purple this morning, seemed fine otherwise" value="{{ composeText }}" onInput="{{ onComposeInput }}" onKeyDown="{{ onComposeKey }}"></textarea>
               <div style="display: flex; align-items: center; gap: 12px; margin-top: 10px; flex-wrap: wrap;">
@@ -990,8 +1058,6 @@ const STATUS_TONE = { "In foster": "blue", "Medical foster": "red", "Hospice fos
 const FLAG_OPTIONS = ["All flags", "Camera anomaly", "Under observation", "No open flags"];
 const FLAG_BY_OPTION = { "Camera anomaly": "alert", "Under observation": "watch", "No open flags": "clear" };
 
-const REMARKS_API = "http://localhost:3001";
-
 // Maps the backend's six labels to a display chip + severity styling.
 const LABEL_DISPLAY = {
   medical_urgent:  { chip: "Medical urgent",  sev: "urgent" },
@@ -1023,6 +1089,47 @@ function resolveApiBase() {
 }
 const API_BASE = resolveApiBase();
 
+const ROUTE_LABELS = {
+  SHELTER_MEDICINE: "Shelter medicine", BEHAVIOR: "Behavior", OPERATIONS: "Operations",
+  VOLUNTEER_REVIEW: "Needs triage", ROUTINE_ONLY: "Routine"
+};
+const PRIORITY_LABELS = { HIGH: "High priority", MEDIUM: "Medium priority", LOW: "Low priority" };
+const ALERT_LABELS = { SENT: "sent", PENDING: "sending", FAILED: "FAILED", STUB_SENT: "not sent (alerts are not set up)" };
+const isWaiting = (c) => c.status === "TRIAGED" || c.status === "ACTION_SENT";
+const clock = (v) => new Date(v).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const actionName = (a) => (a.type === "CALENDAR_EVENT" ? "Calendar recheck" : (a.escalation ? "Escalation to " : "Alert to ") + (a.team || "team"));
+
+// One plain sentence on whether the right people were actually told.
+function alertSummary(c) {
+  const messages = c.actions.filter((a) => a.type === "SLACK_MESSAGE");
+  const teams = (status) => messages.filter((a) => a.status === status).map((a) => a.team || "team").join(", ");
+  if (teams("FAILED")) return { ok: false, text: "Alert NOT delivered to " + teams("FAILED") + ". Tell them directly." };
+  if (teams("STUB_SENT")) return { ok: false, text: "No alert was sent because Slack is not set up. Tell " + teams("STUB_SENT") + " directly." };
+  if (teams("PENDING")) return { ok: false, text: "Alert to " + teams("PENDING") + " is still sending." };
+  return { ok: true, text: "Alert sent to " + teams("SENT") + "." };
+}
+
+function caseProgress(c) {
+  if (c.status === "RESOLVED") return c.resolvedBy ? "Resolved by " + c.resolvedBy : "Logged, no follow-up needed";
+  if (c.status === "ACKNOWLEDGED") return "Acknowledged by " + c.acknowledgedBy;
+  return "Waiting for acknowledgement";
+}
+
+function savedName() {
+  try { return localStorage.getItem("petpilot_user_name") || ""; } catch (err) { return ""; }
+}
+
+async function api(path, body) {
+  const res = await fetch(API_BASE + path, body && {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body)
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || "HTTP " + res.status);
+  return data;
+}
+
 const EVENT_TYPE_LABELS = {
   FOOD_INTERACTION_MISSING: "Missed feeding",
   PROLONGED_INACTIVITY: "Prolonged inactivity",
@@ -1038,16 +1145,72 @@ const VIDEO_SOURCE_MAP = {
   youtube_demo_2: "https://www.youtube.com/embed/Cjz7l_3Pdow"
 };
 
+// Constant on purpose: a new object each render would rebuild the lens every time.
+const HEADER_OPTICS = { frost: 5, strength: 0.06, bend: 0.7, bendWidth: 0.3, dispersion: 0.25 };
+
 class Component extends DCLogic {
   state = {
     query: "", status: "All statuses", flagFilter: "All flags", panel: null, tab: "foster", data: ANIMALS, refreshNote: "", month: 7,
     truth: [], truthLoading: true, truthError: "", truthNote: "", truthEditingId: null, truthEditType: "", truthEditDescription: "",
-    composeText: "", composeBusy: false, composeStatus: "", composeStatusColor: ""
+    composeText: "", composeBusy: false, composeStatus: "", composeStatusColor: "",
+    cases: [], casesLoaded: false, casesError: "", casesNote: "", savedRemarks: [], userName: savedName()
   };
 
   componentDidMount() {
     this.loadReview();
+    this.loadCases();
+    // Alerts, escalations and other people's updates happen in the background.
+    this.poll = setInterval(this.loadCases, 20000);
   }
+
+  componentWillUnmount() {
+    clearInterval(this.poll);
+  }
+
+  loadCases = async () => {
+    try {
+      const [cases, savedRemarks] = await Promise.all([api("/cases"), api("/remarks")]);
+      this.setState({ cases, savedRemarks, casesLoaded: true, casesError: "" });
+    } catch (err) {
+      this.setState({ casesError: "Can't load cases from " + API_BASE + " (" + err.message + "). Anything shown here may be out of date." });
+    }
+  };
+
+  onUserName = (e) => {
+    const userName = e.target.value;
+    this.setState({ userName });
+    try { localStorage.setItem("petpilot_user_name", userName); } catch (err) { /* not remembered, still usable */ }
+  };
+
+  caseAction = async (id, path, body, done) => {
+    try {
+      const updated = await api("/cases/" + id + path, body);
+      this.setState({ casesNote: done(updated) });
+    } catch (err) {
+      this.setState({ casesNote: err.message });
+    }
+    await this.loadCases();
+  };
+
+  ackCase = (ev) => {
+    const id = ev.currentTarget.getAttribute("data-id");
+    const name = this.state.userName.trim();
+    if (!name) return this.setState({ casesNote: "Enter your name first so the team knows who is handling this." });
+    return this.caseAction(id, "/acknowledge", { acknowledgedBy: name }, () => "Acknowledged by " + name + ".");
+  };
+
+  resolveCase = (ev) => {
+    const id = ev.currentTarget.getAttribute("data-id");
+    const name = this.state.userName.trim();
+    if (!name) return this.setState({ casesNote: "Enter your name first so there is a record of who resolved this." });
+    const note = window.prompt("What was done? (optional)");
+    if (note === null) return;
+    return this.caseAction(id, "/resolve", { resolvedBy: name, note }, () => "Case resolved.");
+  };
+
+  retryAlerts = (ev) =>
+    this.caseAction(ev.currentTarget.getAttribute("data-id"), "/retry-alerts", {}, (c) =>
+      c.actions.some((a) => a.status === "FAILED" && a.type === "CALENDAR_EVENT") ? "The calendar recheck still could not be created." : alertSummary(c).text);
 
   loadReview = async () => {
     try {
@@ -1067,19 +1230,19 @@ class Component extends DCLogic {
       const res = await fetch(API_BASE + "/review/" + id + "/" + action, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ reviewedBy: "volunteer", ...body })
+        body: JSON.stringify({ reviewedBy: this.state.userName.trim() || "volunteer", ...body })
       });
       if (!res.ok) throw new Error("HTTP " + res.status);
       const data = await res.json();
       let note = "";
       if (action === "confirm" && data.case) {
         note = dogName + " confirmed → " + data.case.route + " (" + data.case.priority + ") · " +
-          data.case.actions.map((a) => a.type + ": " + a.status).join(" · ");
+          alertSummary(data.case).text;
       } else if (action === "dismiss") {
         note = dogName + " dismissed — retained for audit.";
       }
       this.setState({ truthNote: note });
-      await this.loadReview();
+      await Promise.all([this.loadReview(), this.loadCases()]);
     } catch (err) {
       this.setState({ truthNote: "Action failed: " + err.message });
     }
@@ -1105,7 +1268,7 @@ class Component extends DCLogic {
       const res = await fetch(API_BASE + "/review/" + id + "/edit", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ correction, confirm: true, reviewedBy: "volunteer" })
+        body: JSON.stringify({ correction, confirm: true, reviewedBy: this.state.userName.trim() || "volunteer" })
       });
       if (!res.ok) throw new Error("HTTP " + res.status);
       this.setState({ truthEditingId: null });
@@ -1167,74 +1330,34 @@ class Component extends DCLogic {
     if ((e.metaKey || e.ctrlKey) && e.key === "Enter") this.submitRemark();
   };
 
-  submitRemark = () => {
+  submitRemark = async () => {
     const text = (this.state.composeText || "").trim();
+    const reportedBy = this.state.userName.trim();
     const panel = this.state.panel;
     if (!text || !panel || this.state.composeBusy) return;
-    const dogId = panel.id;
+    if (!reportedBy) {
+      this.setState({ composeStatus: "Enter your name so the team can follow up with you.", composeStatusColor: "var(--pp-danger)" });
+      return;
+    }
 
-    this.setState({ composeBusy: true, composeStatus: "Classifying and routing…", composeStatusColor: "var(--pp-muted)" });
-
-    fetch(REMARKS_API + "/remarks", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, dogId })
-    })
-      .then((res) => {
-        if (!res.ok) return res.json().then((e) => { throw new Error(e.error || ("HTTP " + res.status)); });
-        return res.json();
-      })
-      .then((rec) => {
-        const disp = LABEL_DISPLAY[rec.label] || LABEL_DISPLAY.unclear;
-        const recipients = Array.isArray(rec.recipients) ? rec.recipients.join(", ") : "";
-        // Did every routed alert actually send?
-        const results = (rec.send && rec.send.results) || [];
-        const sentCount = results.filter((r) => r.status === "sent").length;
-        const needsAuth = results.some((r) => r.status === "needs_auth");
-        const anyError = results.some((r) => r.status === "error");
-
-        const newRow = {
-          date: "Just now",
-          label: disp.chip,
-          note: text,
-          meta: "Reported via PetPilot · " + (rec.reason || ""),
-          // extra fields the drawer renders as a chip + recipients line
-          routed: true,
-          chipLabel: disp.chip,
-          severity: disp.sev,
-          recipients
-        };
-
-        // Immutably prepend the new remark onto this dog's remarks[] so the
-        // runtime re-renders. Fall back to ANIMALS if this id isn't in state yet.
-        const data = this.state.data.map((a) =>
-          a.id === dogId ? { ...a, remarks: [newRow, ...a.remarks] } : a
-        );
-
-        let status, color;
-        if (needsAuth) {
-          status = "Added. Slack needs one-time authorization — check the backend log for the link.";
-          color = "var(--pp-warn)";
-        } else if (sentCount > 0) {
-          status = "Routed to " + recipients + " · Slack alert sent";
-          color = "var(--pp-ok)";
-        } else if (anyError) {
-          status = "Added, but the Slack send failed — see backend log.";
-          color = "var(--pp-danger)";
-        } else {
-          status = "Added and logged for " + recipients + ".";
-          color = "var(--pp-muted)";
-        }
-
-        this.setState({ data, composeText: "", composeBusy: false, composeStatus: status, composeStatusColor: color });
-      })
-      .catch((err) => {
-        this.setState({
-          composeBusy: false,
-          composeStatus: "Couldn't reach the router (" + err.message + "). Is the backend running on :3001?",
-          composeStatusColor: "var(--pp-danger)"
-        });
+    this.setState({ composeBusy: true, composeStatus: "Saving and alerting…", composeStatusColor: "var(--pp-muted)" });
+    try {
+      const saved = await api("/remarks", { text, dogId: panel.id, reportedBy });
+      const alert = saved.case ? alertSummary(saved.case) : { ok: false, text: "The team has not been alerted yet; PetPilot will keep trying." };
+      this.setState((s) => ({
+        savedRemarks: [saved, ...s.savedRemarks.filter((r) => r._id !== saved._id)],
+        composeText: "", composeBusy: false,
+        composeStatus: "Saved. " + alert.text,
+        composeStatusColor: alert.ok ? "var(--pp-ok)" : "var(--pp-danger)"
+      }));
+      await this.loadCases();
+    } catch (err) {
+      this.setState({
+        composeBusy: false,
+        composeStatus: "Not saved (" + err.message + "). Your text is still here; try again, and tell someone directly if it is urgent.",
+        composeStatusColor: "var(--pp-danger)"
       });
+    }
   };
 
   addPanelEntry = () => {
@@ -1272,7 +1395,20 @@ class Component extends DCLogic {
 
   renderVals() {
     const density = this.props.density ?? "Comfortable";
-    const data = this.state.data;
+    // Saved remarks come from the backend and sit on top of each dog's sample history.
+    const remarkRows = {};
+    this.state.savedRemarks.forEach((m) => {
+      const disp = LABEL_DISPLAY[m.label] || LABEL_DISPLAY.unclear;
+      (remarkRows[m.rosterId] = remarkRows[m.rosterId] || []).push({
+        date: new Date(m.timestamp).toLocaleDateString("en-GB", { day: "2-digit", month: "short" }),
+        label: disp.chip,
+        note: m.text,
+        meta: "Reported by " + (m.reportedBy || "unknown") + (m.reason ? " · " + m.reason : ""),
+        routed: true, chipLabel: disp.chip, severity: disp.sev,
+        recipients: m.case ? caseProgress(m.case) + (m.case.acknowledgedBy ? "" : " · " + alertSummary(m.case).text) : "Not routed yet"
+      });
+    });
+    const data = this.state.data.map((a) => (remarkRows[a.id] ? { ...a, remarks: [...remarkRows[a.id], ...a.remarks] } : a));
     const byId = (id) => data.find((a) => a.id === id) || ANIMALS.find((a) => a.id === id);
     const q = this.state.query.trim().toLowerCase();
     const wantFlag = FLAG_BY_OPTION[this.state.flagFilter];
@@ -1323,6 +1459,40 @@ class Component extends DCLogic {
     }));
     const truthReady = !this.state.truthLoading && !this.state.truthError;
 
+    const now = Date.now();
+    const rank = { HIGH: 0, MEDIUM: 1, LOW: 2 };
+    const openCases = this.state.cases.filter((c) => isWaiting(c) || c.status === "ACKNOWLEDGED");
+    const waitingCount = openCases.filter(isWaiting).length;
+    const isLate = (c) => isWaiting(c) && (c.escalationCount > 0 || (c.ackDueAt && new Date(c.ackDueAt) < now));
+    const caseCards = openCases
+      .slice()
+      .sort((a, b) => isWaiting(b) - isWaiting(a) || rank[a.priority] - rank[b.priority] || new Date(a.createdAt) - new Date(b.createdAt))
+      .map((c) => {
+        const alert = alertSummary(c);
+        const event = c.event || {};
+        return {
+          _id: c._id,
+          dogName: c.dog ? c.dog.name : c.dogId,
+          statusLabel: isLate(c) ? "Overdue" : isWaiting(c) ? "Waiting" : "Being checked",
+          tone: isLate(c) || (isWaiting(c) && c.priority === "HIGH") ? "red" : isWaiting(c) ? "accent" : "neutral",
+          opened: clock(c.createdAt),
+          routeLabel: ROUTE_LABELS[c.route] || c.route,
+          priorityLabel: PRIORITY_LABELS[c.priority] || c.priority,
+          reporter: event.reportedBy ? "reported by " + event.reportedBy : "confirmed by " + ((event.verification || {}).reviewedBy || "volunteer"),
+          description: event.description || "",
+          summary: (c.context || {}).summary || "",
+          alertProblem: isWaiting(c) && !alert.ok ? alert.text : "",
+          timeline: [
+            { at: clock(c.createdAt), text: "Case opened" },
+            ...c.actions.map((a) => ({ at: clock(a.lastAttemptAt || a.createdAt), text: actionName(a) + " " + (ALERT_LABELS[a.status] || a.status) })),
+            ...(c.acknowledgedBy ? [{ at: clock(c.acknowledgedAt || c.updatedAt), text: "Acknowledged by " + c.acknowledgedBy }] : [])
+          ],
+          canRetry: c.actions.some((a) => a.status === "FAILED" && (isWaiting(c) || a.type === "CALENDAR_EVENT")),
+          canAck: isWaiting(c),
+          canResolve: c.status === "ACKNOWLEDGED"
+        };
+      });
+
     const p = this.state.panel;
     const animal = p ? byId(p.id) : null;
     const kindMap = {
@@ -1335,6 +1505,7 @@ class Component extends DCLogic {
 
     return {
       noop: () => {},
+      headerOptics: HEADER_OPTICS,
       stop: (e) => e.stopPropagation(),
       density,
       query: this.state.query,
@@ -1399,6 +1570,21 @@ class Component extends DCLogic {
       panelHasVideo: !!(animal && p && p.kind === "camera" && animal.videoUrl),
       panelVideoUrl: animal && animal.videoUrl ? animal.videoUrl : "",
       panelVideoCaption: animal && animal.videoSource ? animal.videoSource : "",
+
+      tabCases: this.state.tab === "cases" ? "1" : "0",
+      tabCasesOn: this.state.tab === "cases",
+      goCases: () => this.setState({ tab: "cases", casesNote: "" }),
+      casesTabLabel: waitingCount ? "Active cases (" + waitingCount + ")" : "Active cases",
+      casesSummary: waitingCount + " waiting for acknowledgement · " + (openCases.length - waitingCount) + " being checked",
+      casesNote: this.state.casesNote,
+      casesError: this.state.casesError,
+      casesEmpty: this.state.casesLoaded && !this.state.casesError && openCases.length === 0,
+      caseCards,
+      userName: this.state.userName,
+      onUserName: this.onUserName,
+      ackCase: this.ackCase,
+      resolveCase: this.resolveCase,
+      retryAlerts: this.retryAlerts,
 
       tabTruth: this.state.tab === "truth" ? "1" : "0",
       tabTruthOn: this.state.tab === "truth",

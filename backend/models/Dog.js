@@ -5,6 +5,7 @@ const { Schema } = mongoose;
 const DogSchema = new Schema(
   {
     _id: { type: String },
+    rosterId: { type: String, default: null, index: true }, // the shelter's own animal number
     name: { type: String, required: true },
     breed: String,
     age: Number,

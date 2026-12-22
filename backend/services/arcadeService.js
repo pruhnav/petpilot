@@ -1,11 +1,11 @@
 // DogOS's one boundary to Arcade (CLAUDE.md section 26). The rest of the app calls only
 // the wrapper functions below and never touches vendor tool names directly.
 //
-// Until ARCADE_API_KEY / ARCADE_USER_ID are set (they aren't yet — the Arcade MCP
-// connector needs an interactive auth step first), every call logs what it *would* do
-// and returns a STUB_SENT result so the case lifecycle can still run end-to-end in demos.
+// Results are honest: SENT only when Arcade reports success, FAILED when a send was tried
+// and didn't work, and STUB_SENT only when ARCADE_API_KEY / ARCADE_USER_ID aren't set, in
+// which case the call is logged and nothing is sent.
 
-const ARCADE_BASE_URL = "https://api.arcade.dev/v1";
+const ARCADE_BASE_URL = process.env.ARCADE_BASE_URL || "https://api.arcade.dev/v1";
 
 function isConfigured() {
   return Boolean(process.env.ARCADE_API_KEY && process.env.ARCADE_USER_ID);
@@ -18,42 +18,37 @@ async function executeTool(toolName, input) {
       "Content-Type": "application/json",
       Authorization: `Bearer ${process.env.ARCADE_API_KEY}`
     },
-    body: JSON.stringify({ tool_name: toolName, input, user_id: process.env.ARCADE_USER_ID })
+    body: JSON.stringify({ tool_name: toolName, input, user_id: process.env.ARCADE_USER_ID }),
+    signal: AbortSignal.timeout(15_000)
   });
   if (!res.ok) {
     const body = await res.text().catch(() => "");
     throw new Error(`Arcade tool ${toolName} failed: ${res.status} ${body}`);
   }
-  return res.json();
+  // Arcade answers 200 even when the tool itself failed (e.g. unknown channel, not authorized).
+  const result = await res.json();
+  if (result.success === false || result.output?.error) {
+    throw new Error(`Arcade tool ${toolName} failed: ${result.output?.error?.message || result.status || "unknown error"}`);
+  }
+  return result;
 }
 
-const ROUTE_CHANNEL_KEY = {
-  SHELTER_MEDICINE: "medical",
-  BEHAVIOR: "behavior",
-  OPERATIONS: "operations",
-  VOLUNTEER_REVIEW: "operations",
-  ROUTINE_ONLY: null
-};
-
-export async function notifyTeam(caseDoc, dog, shelter) {
-  const channelKey = ROUTE_CHANNEL_KEY[caseDoc.route];
-  const channel = channelKey ? shelter?.routing?.[channelKey] : null;
-  const text = `*DogOS — ${dog?.name || caseDoc.dogId}* (case ${caseDoc._id})\n${caseDoc.context.summary}\nRoute: ${caseDoc.route} · Priority: ${caseDoc.priority}`;
-
-  if (!isConfigured() || !channel) {
+export async function sendSlack(channel, text) {
+  if (!isConfigured()) {
     console.log(`[arcadeService:stub] Slack -> ${channel || "(no channel configured)"}:\n${text}`);
-    return { status: "STUB_SENT", channel, text };
+    return { status: "STUB_SENT" };
   }
+  if (!channel) return { status: "FAILED", error: "No Slack channel is configured for this team" };
 
   try {
     const result = await executeTool(process.env.ARCADE_SLACK_SEND_TOOL || "Slack.SendMessage@2.5.4", {
-      channel_name: channel,
+      channel_name: channel.replace(/^#/, ""),
       message: text
     });
-    return { status: "SENT", channel, externalId: result?.output?.value?.ts || result?.id || null };
+    return { status: "SENT", externalId: result?.output?.value?.ts || result?.id || null };
   } catch (err) {
-    console.error("[arcadeService] Slack send failed, falling back to stub:", err.message);
-    return { status: "STUB_SENT", channel, text, error: err.message };
+    console.error("[arcadeService] Slack send failed:", err.message);
+    return { status: "FAILED", error: err.message };
   }
 }
 
@@ -75,13 +70,9 @@ export async function createCareEvent(dog, title, description, dateTime) {
     });
     return { status: "SENT", externalId: result?.output?.value?.id || result?.id || null, title, dateTime };
   } catch (err) {
-    console.error("[arcadeService] Calendar create failed, falling back to stub:", err.message);
-    return { status: "STUB_SENT", title, dateTime, error: err.message };
+    console.error("[arcadeService] Calendar create failed:", err.message);
+    return { status: "FAILED", title, dateTime, error: err.message };
   }
-}
-
-export function scheduleRecheck(caseDoc, dog, dateTime) {
-  return createCareEvent(dog, `${dog?.name || caseDoc.dogId} — Medical Recheck`, `DogOS case ${caseDoc._id}\n${caseDoc.context.summary}`, dateTime);
 }
 
 export function scheduleVaccination(dog, vaccination, dateTime) {
@@ -102,8 +93,8 @@ export async function contactFoster(dog, message, recipientEmail) {
     });
     return { status: "SENT", externalId: result?.output?.value?.id || null };
   } catch (err) {
-    console.error("[arcadeService] Gmail send failed, falling back to stub:", err.message);
-    return { status: "STUB_SENT", message, error: err.message };
+    console.error("[arcadeService] Gmail send failed:", err.message);
+    return { status: "FAILED", message, error: err.message };
   }
 }
 
