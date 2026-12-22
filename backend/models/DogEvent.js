@@ -11,6 +11,11 @@ const DogEventSchema = new Schema(
     timestamp: { type: Date, default: Date.now },
     confidence: { type: Number, default: null },
     description: String,
+    reportedBy: { type: String, default: null },
+    // Set on typed remarks: { label, confidence, reason, failed }
+    classification: { type: Schema.Types.Mixed, default: null },
+    // What was first reported, kept when a reviewer corrects it: { type, description }
+    original: { type: Schema.Types.Mixed, default: null },
     evidence: {
       videoSource: { type: String, default: null },
       startTime: { type: Number, default: null },

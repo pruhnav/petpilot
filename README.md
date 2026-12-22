@@ -21,6 +21,7 @@ PetPilot is a shelter management front end with two ways in for those observatio
 | **Foster roster** | Every dog with placement, status, location, and one click to health, location, remarks, and camera history | One place to see who is where and what is open |
 | **Remarks** | Type an observation, hit **Classify & route**. Claude labels it, a routing table picks the teams, Arcade sends the Slack alert | The weird stuff finally lands with someone who can act on it |
 | **Truth Queue** | Camera observations wait for a person to **Confirm**, **Edit**, or **Pass** | A camera guess never becomes a medical fact on its own |
+| **Active cases** | Every alert stays open until someone says "I'm on it". Failed alerts are shown and retried; unanswered ones go to managers | Sending a message isn't the same as someone acting on it |
 | **Medical** | Month calendar of treatments, with overdue and due items marked | Rechecks and boosters stop slipping |
 | **Intake & outcomes** | Month-to-date intake by source, outcomes, and recent movement | The numbers a coordinator gets asked for |
 
@@ -32,27 +33,29 @@ PetPilot is a shelter management front end with two ways in for those observatio
 
 ```mermaid
 flowchart LR
-  A["Volunteer types a remark<br/><i>peed purple this morning</i>"] --> B["Claude classifies<br/>one of six labels"]
+  A["Volunteer types a remark<br/><i>peed purple this morning</i>"] --> S["Saved to the<br/>dog's record"]
+  S --> B["Claude classifies<br/>one of six labels"]
   B --> C["Routing table<br/>label → teams"]
-  C --> D{SEND_MODE}
-  D -- slack --> E["Arcade sends<br/>Slack alert"]
-  D -- log --> F["Logged, not sent"]
-  E --> G["New row in the dog's Remarks<br/>label chip + who was told"]
-  F --> G
+  C --> D["Case opened,<br/>Slack alert via Arcade"]
+  D -- failed --> R["Shown as not delivered,<br/>retried"]
+  D -- "no answer in time" --> E["Managers alerted"]
+  D -- "I'm on it" --> F["Acknowledged"] --> G["Resolved"]
 ```
 
 Routing is a lookup table, not a model decision. That keeps it inspectable: you can read exactly why an alert went where it went, which matters more than sophistication when a vet is the one being paged.
 
-| Label | Routed to |
-| --- | --- |
-| `medical_urgent` | `#shelter-medical`, `#shelter-managers` |
-| `medical_routine` | `#shelter-medical` |
-| `behavior` | `#behavior-team` |
-| `facility` | `#operations` |
-| `enrichment` | `#enrichment` |
-| `unclear` | `#shelter-managers` (when in doubt, a human triages) |
+| Label | Teams alerted | Time to acknowledge |
+| --- | --- | --- |
+| `medical_urgent` | medical, managers | 15 min |
+| `medical_routine` | medical | 4 hours |
+| `behavior` | behavior | 1 hour |
+| `facility` | operations | 1 hour |
+| `enrichment` | enrichment | none, information only |
+| `unclear` | managers (when in doubt, a human triages) | 1 hour, or 15 min if classification failed |
 
-Arcade handles the authenticated send, so the project ships no OAuth flow of its own and per-user tokens stay out of this codebase. A shelter alert router has to reach people across a volunteer base that turns over constantly, so delegated auth is the right primitive rather than an afterthought.
+Each team's Slack channel is set in the shelter record (`routing` in `backend/seed/seed.js`). The times are starting guesses; set them with `ACK_MINUTES_HIGH`, `_MEDIUM` and `_LOW`. Managers are alerted up to three times per case. If classification fails, the remark still goes to managers.
+
+Arcade handles the authenticated send, so per-user Slack tokens stay out of this codebase.
 
 ### Truth Queue: a human confirms before anything becomes fact
 
@@ -82,7 +85,7 @@ Triage is a small set of rules, not a model. It never produces a diagnosis, only
 
 ## Running locally
 
-You need **Node.js** and **Python**. For the Truth Queue you also need **Docker** (for MongoDB). Each service runs in its own terminal.
+You need **Node.js**, **Python** and **Docker** (for MongoDB). Each service runs in its own terminal.
 
 ### 1. Front end
 
@@ -94,35 +97,25 @@ python -m http.server 8000
 
 Open <http://localhost:8000/Foster%20Board.dc.html>. The page must be **served**, not opened as a file; double-clicking the HTML leaves every `{{ value }}` unresolved because the runtime cannot boot.
 
-### 2. Remarks router (port 3001)
-
-```bash
-cd remarks-router
-cp .env.example .env              # Windows: copy .env.example .env
-npm install
-node --env-file=.env server.js    # prints "remarks router listening on :3001"
-```
-
-`npm start` does not read `.env`, so start it with `--env-file` as above.
-
-| Variable | Needed for |
-| --- | --- |
-| `ANTHROPIC_API_KEY` | Required. Without it, classification fails. Get one at console.anthropic.com |
-| `ARCADE_API_KEY` / `ARCADE_USER_ID` | Only for real Slack sending |
-| `SEND_MODE` | `log` classifies and logs the alert without sending. `slack` sends for real, once Arcade is set up and you have joined the channels |
-
-### 3. DogOS backend for the Truth Queue (port 4000)
+### 2. Backend (port 4000)
 
 ```bash
 cd backend
 cp .env.example .env
 docker compose up -d     # MongoDB on :27017
 npm install
-npm run seed             # 7 dogs, medical records, 3 pending observations
+npm run seed             # WIPES the database, then adds 15 dogs and 3 pending observations
 npm start                # prints "DogOS backend listening on :4000"
 ```
 
-Without Arcade keys the backend runs in stub mode and logs the Slack and Calendar actions it would take. To point the page at a deployed backend, open it with `?api=https://your-backend/api`; the choice is remembered in the browser.
+| Variable | Needed for |
+| --- | --- |
+| `ANTHROPIC_API_KEY` | Classifying remarks. Without it, every remark goes to managers |
+| `ARCADE_API_KEY` / `ARCADE_USER_ID` | Real Slack and Calendar actions. Without them alerts are only logged, and the app says they were not sent |
+
+Run the tests with `npm test`. They use an in-memory MongoDB (a large download the first time) and never contact Slack or Claude.
+
+To point the page at a deployed backend, open it with `?api=https://your-backend/api`; the choice is remembered in the browser.
 
 `.env` files are git-ignored. Never commit them.
 
@@ -131,7 +124,7 @@ Without Arcade keys the backend runs in stub mode and logs the Slack and Calenda
 
 ### Try it
 
-Open a dog's **Remarks**, type an observation, hit **Classify & route**. A new row appears with a label chip and the teams it routed to. If you see "Couldn't reach the router," the remarks router is not running or errored; a missing `ANTHROPIC_API_KEY` shows up in its terminal as an authentication error.
+Open a dog's **Remarks**, type an observation, hit **Classify & route**. A new row appears with a label chip and whether the alert was delivered. Then open **Active cases** to acknowledge and resolve it.
 
 Then open **Truth Queue** and confirm one of the seeded observations to see the case it opens.
 
@@ -142,13 +135,14 @@ Then open **Truth Queue** and confirm one of the seeded observations to see the 
 | `Foster Board.dc.html` | The whole front end: roster, Truth Queue, medical calendar, intake and outcomes, and the record drawer. Single-file Design Component app, React via CDN |
 | `support.js` | The Design Component runtime the page loads |
 | `_ds/` | Design system bundle the page loads |
-| `remarks-router/` | Classify, route, and send (Node/Express). See its [README](remarks-router/README.md) for endpoints and internals |
-| `backend/` | DogOS backend (Node/Express + MongoDB): dogs, observations, review queue, cases, care events, Arcade actions |
+| `vendor/liquid-glass/` | The header's glass effect, from [liquid-glass](https://github.com/samasante/liquid-glass) (MIT) |
+| `remarks-router/` | The original hackathon router. The page no longer uses it; `backend/` does this now |
+| `backend/` | DogOS backend (Node/Express + MongoDB): dogs, remarks, observations, review queue, cases, alert retries and escalation, care events, Arcade actions |
 | `CLAUDE.md` | The DogOS product and build spec |
 | `docs/assets/` | Banner and screenshots for this README |
 | `.replit` | Replit run config for the deployed backend |
 
-The front end calls the remarks router at `http://localhost:3001` (`REMARKS_API`) and the DogOS backend at `http://localhost:4000/api` (`API_BASE`), both set near the bottom of `Foster Board.dc.html`.
+The front end calls the backend at `http://localhost:4000/api` (`API_BASE`), set near the bottom of `Foster Board.dc.html`.
 
 ## Honest limits
 
@@ -158,7 +152,9 @@ Built in one 5-hour session, so:
 - Remarks routing is a fixed table, not learned from a shelter's own history of who got alerted for what. That is the obvious next step, and the reason to want real data.
 - Six labels is a starting taxonomy, not a validated one.
 - Truth Queue triage is hand-written rules over six observation types. The camera observations are seeded; there is no live vision pipeline in this repo.
-- The remarks router and the DogOS backend are separate services that do not share data yet. A typed remark does not enter the Truth Queue.
+- There is no login. Names are typed in, not verified, and anyone who can reach the API can use it. Do not put real shelter data in it yet.
+- Cases are acknowledged in PetPilot. Replying in Slack does not acknowledge a case.
+- The roster, medical calendar and intake pages still show sample data built into the page.
 
 ## What this would unlock
 

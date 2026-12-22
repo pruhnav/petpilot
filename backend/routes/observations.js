@@ -1,10 +1,10 @@
-import { Router } from "express";
+import { createRouter } from "../lib/router.js";
 import { nanoid } from "nanoid";
 import Dog from "../models/Dog.js";
 import DogEvent from "../models/DogEvent.js";
 import { classifyEvent } from "../services/routineAgent.js";
 
-const router = Router();
+const router = createRouter();
 const ALLOWED_SOURCES = new Set(["CAMERA", "VOLUNTEER", "FOSTER", "SYSTEM"]);
 
 router.post("/", async (req, res) => {

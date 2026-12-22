@@ -5,6 +5,13 @@ import DogEvent from "../models/DogEvent.js";
 // Trust order (CLAUDE.md section 24):
 // HUMAN VERIFIED CURRENT EVENT > CLINICAL RECORD > STAFF/VOLUNTEER REPORT > AI CAMERA OBSERVATION > STALE SYSTEM RECORD
 
+const RECENT_PROCEDURE_DAYS = 14;
+
+function isRecent(date) {
+  const age = Date.now() - new Date(date).getTime();
+  return age >= 0 && age <= RECENT_PROCEDURE_DAYS * 24 * 60 * 60 * 1000;
+}
+
 export async function gatherContext(dogId, confirmedEvent) {
   const [dog, medical, recentEvents] = await Promise.all([
     Dog.findById(dogId).lean(),
@@ -12,7 +19,7 @@ export async function gatherContext(dogId, confirmedEvent) {
     DogEvent.find({ dogId }).sort({ timestamp: -1 }).limit(10).lean()
   ]);
 
-  const recentProcedure = (medical?.procedures || []).find((p) => p.status === "COMPLETED");
+  const recentProcedure = (medical?.procedures || []).find((p) => p.status === "COMPLETED" && isRecent(p.date));
   const volunteerReports = recentEvents.filter((e) => e.source === "VOLUNTEER" || e.source === "FOSTER");
   const priorNormalDay = recentEvents.find(
     (e) => e.verification?.status !== "DISMISSED" && e._id !== confirmedEvent?._id && e.type !== confirmedEvent?.type

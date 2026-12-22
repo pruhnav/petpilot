@@ -1,10 +1,10 @@
-import { Router } from "express";
+import { createRouter } from "../lib/router.js";
 import Dog from "../models/Dog.js";
 import MedicalRecord from "../models/MedicalRecord.js";
 import DogEvent from "../models/DogEvent.js";
 import Case from "../models/Case.js";
 
-const router = Router();
+const router = createRouter();
 
 function findMentionedDog(dogs, lower) {
   return dogs.find((d) => lower.includes(d.name.toLowerCase()));
